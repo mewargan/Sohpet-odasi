@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sohbet Odası</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+        
+        * { font-family: 'Inter', sans-serif; }
+        
+        .gradient-bg {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        }
+        
+        .message-enter {
+            animation: slideIn 0.3s ease-out;
+        }
+        
+        @keyframes slideIn {
+            from { opacity: 0; transform: translateY(20px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        
+        .scrollbar-hide::-webkit-scrollbar { display: none; }
+        .scrollbar-hide { -ms-overflow-style: none; scrollbar-width: none; }
+        
+        .glass-effect {
+            background: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(10px);
+        }
+        
+        .own-message {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        }
+        
+        .other-message { background: #f3f4f6; }
+        
+        .typing-animation::after {
+            content: '...';
+            animation: dots 1.5s steps(4, end) infinite;
+        }
+        
+        @keyframes dots {
+            0%, 20% { content: ''; }
+            40% { content: '.'; }
+            60% { content: '..'; }
+            80%, 100% { content: '...'; }
+        }
+    </style>
+</head>
+<body class="bg-gray-100 h-screen overflow-hidden">
+
+    <!-- GİRİŞ EKRANI -->
+    <div id="loginScreen" class="fixed inset-0 gradient-bg flex items-center justify-center z-50">
+        <div class="bg-white rounded-2xl shadow-2xl p-8 w-full max-w-md mx-4">
+            <div class="text-center mb-8">
+                <div class="w-20 h-20 gradient-bg rounded-full flex items-center justify-center mx-auto mb-4 shadow-lg">
+                    <i class="fas fa-comments text-white text-3xl"></i>
+                </div>
+                <h1 class="text-3xl font-bold text-gray-800">Sohbet Odası</h1>
+                <p class="text-gray-500 mt-2">Gerçek zamanlı mesajlaşma</p>
+            </div>
+            
+            <div class="space-y-4">
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-2">Kullanıcı Adın</label>
+                    <div class="relative">
+                        <i class="fas fa-user absolute left-3 top-3.5 text-gray-400"></i>
+                        <input type="text" id="usernameInput" 
+                               class="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent outline-none"
+                               placeholder="İsminizi girin" maxlength="20">
+                    </div>
+                </div>
+                
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-2">Oda Şifresi</label>
+                    <div class="relative">
+                        <i class="fas fa-lock absolute left-3 top-3.5 text-gray-400"></i>
+                        <input type="password" id="passwordInput" 
+                               class="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent outline-none"
+                               placeholder="••••••">
+                    </div>
+                    <p class="text-xs text-gray-400 mt-1">Varsayılan: 413162</p>
+                </div>
+                
+                <button onclick="joinRoom()" id="joinBtn"
+                        class="w-full gradient-bg text-white py-3 rounded-lg font-semibold hover:opacity-90 transition-all shadow-lg flex items-center justify-center">
+                    <span id="joinText">Odaya Gir</span>
+                    <i id="joinSpinner" class="fas fa-spinner fa-spin ml-2 hidden"></i>
+                </button>
+                
+                <p id="errorMsg" class="text-red-500 text-sm text-center hidden bg-red-50 p-2 rounded"></p>
+            </div>
+        </div>
+    </div>
+
+    <!-- SOHBET EKRANI -->
+    <div id="chatScreen" class="hidden h-screen flex flex-col">
+        <!-- Header -->
+        <div class="gradient-bg text-white p-4 shadow-lg">
+            <div class="max-w-6xl mx-auto flex justify-between items-center">
+                <div class="flex items-center space-x-4">
+                    <div class="w-10 h-10 bg-white/20 rounded-full flex items-center justify-center">
+                        <i class="fas fa-comments text-xl"></i>
+                    </div>
+                    <div>
+                        <h2 class="font-bold text-lg">Genel Sohbet</h2>
+                        <div id="typingStatus" class="text-sm opacity-90 h-5 font-medium"></div>
+                    </div>
+                </div>
+                <div class="flex items-center space-x-3">
+                    <div class="flex items-center space-x-2 bg-white/20 px-4 py-2 rounded-full">
+                        <i class="fas fa-users"></i>
+                        <span id="userCount" class="font-bold">0</span>
+                    </div>
+                    <button onclick="toggleUserList()" class="md:hidden bg-white/20 hover:bg-white/30 p-2 rounded-full">
+                        <i class="fas fa-bars"></i>
+                    </button>
+                    <button onclick="logout()" class="bg-white/20 hover:bg-white/30 px-4 py-2 rounded-full transition-all text-sm">
+                        <i class="fas fa-sign-out-alt mr-1"></i> Çıkış
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <div class="flex flex-1 overflow-hidden max-w-6xl mx-auto w-full">
+            <!-- Kullanıcı Listesi (Sidebar) -->
+            <div id="userListSidebar" class="hidden md:block w-64 bg-white border-r overflow-y-auto p-4">
+                <h3 class="font-bold text-gray-700 mb-4 flex items-center">
+                    <i class="fas fa-circle text-green-500 text-xs mr-2"></i>
+                    Çevrimiçi
+                </h3>
+                <ul id="userList" class="space-y-2">
+                    <!-- Kullanıcılar buraya -->
+                </ul>
+            </div>
+
+            <!-- Ana Sohbet Alanı -->
+            <div class="flex-1 flex flex-col bg-gray-50">
+                <!-- Mesajlar -->
+                <div id="messagesContainer" class="flex-1 overflow-y-auto p-4 space-y-4 scrollbar-hide">
+                    <div class="text-center text-gray-400 mt-10">
+                        <i class="fas fa-comments text-4xl mb-2"></i>
+                        <p>Sohbete başlamak için mesaj gönderin</p>
+                    </div>
+                </div>
+
+                <!-- Input -->
+                <div class="bg-white border-t p-4 shadow-lg">
+                    <div class="flex items-center space-x-3 max-w-4xl mx-auto">
+                        <input type="file" id="imageInput" accept="image/*" class="hidden" onchange="sendImage()">
+                        
+                        <button onclick="document.getElementById('imageInput').click()" 
+                                class="w-12 h-12 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center transition-all text-gray-600"
+                                title="Resim gönder">
+                            <i class="fas fa-image text-xl"></i>
+                        </button>
+                        
+                        <div class="flex-1 relative">
+                            <input type="text" id="messageInput" 
+                                   class="w-full px-6 py-3 bg-gray-100 rounded-full focus:ring-2 focus:ring-purple-500 focus:bg-white outline-none transition-all"
+                                   placeholder="Mesajınızı yazın..." 
+                                   maxlength="500">
+                        </div>
+                        
+                        <button onclick="sendMessage()" 
+                                class="w-12 h-12 gradient-bg rounded-full flex items-center justify-center text-white hover:opacity-90 transform hover:scale-105 transition-all shadow-lg">
+                            <i class="fas fa-paper-plane"></i>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Resim Modal -->
+    <div id="imageModal" class="hidden fixed inset-0 bg-black/90 z-50 flex items-center justify-center p-4" onclick="closeModal()">
+        <img id="modalImage" src="" class="max-w-full max-h-full rounded-lg shadow-2xl">
+        <button class="absolute top-4 right-4 text-white text-3xl hover:text-gray-300">
+            <i class="fas fa-times"></i>
+        </button>
+    </div>
+
+    <script>
+        // ========== AYARLAR ==========
+        const ROOM_PASSWORD = '413162';
+        let socket = null;
+        let currentUser = '';
+        let typingTimer = null;
+        let isTyping = false;
+
+        // ========== BAĞLANTI ==========
+        function connectSocket() {
+            // Otomatik sunucu adresi (aynı domain)
+            socket = io();
+            
+            socket.on('connect', () => {
+                console.log('Bağlandı:', socket.id);
+            });
+            
+            socket.on('joined', (data) => {
+                currentUser = data.username;
+                showChat();
+            });
+            
+            socket.on('error', (msg) => {
+                showError(msg);
+                document.getElementById('joinSpinner').classList.add('hidden');
+                document.getElementById('joinText').textContent = 'Odaya Gir';
+                document.getElementById('joinBtn').disabled = false;
+            });
+            
+            socket.on('message', (data) => {
+                displayMessage(data);
+            });
+            
+            socket.on('user-list', (users) => {
+                updateUserList(users);
+            });
+            
+            socket.on('user-typing', (data) => {
+                updateTypingStatus(data);
+            });
+            
+            socket.on('disconnect', () => {
+                showError('Bağlantı koptu! Sayfayı yenileyin.');
+            });
+        }
+
+        // ========== GİRİŞ ==========
+        function joinRoom() {
+            const username = document.getElementById('usernameInput').value.trim();
+            const password = document.getElementById('passwordInput').value;
+            
+            if (!username) {
+                showError('Lütfen bir kullanıcı adı girin!');
+                return;
+            }
+            
+            // Loading durumu
+            document.getElementById('joinBtn').disabled = true;
+            document.getElementById('joinText').textContent = 'Bağlanıyor...';
+            document.getElementById('joinSpinner').classList.remove('hidden');
+            
+            if (!socket) {
+                connectSocket();
+            }
+            
+            socket.emit('join', { username, password });
+        }
+
+        // ========== SOHBET İŞLEMLERİ ==========
+        function sendMessage() {
+            const input = document.getElementById('messageInput');
+            const text = input.value.trim();
+            
+            if (!text || !socket) return;
+            
+            socket.emit('chat-message', { text });
+            input.value = '';
+            stopTyping();
+        }
+
+        function sendImage() {
+            const input = document.getElementById('imageInput');
+            const file = input.files[0];
+            
+            if (!file || !socket) return;
+            
+            // Dosya boyutu kontrolü (5MB)
+            if (file.size > 5 * 1024 * 1024) {
+                alert('Dosya çok büyük! Maksimum 5MB.');
+                return;
+            }
+            
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                socket.emit('image-message', { imageUrl: e.target.result });
+            };
+            reader.readAsDataURL(file);
+            input.value = '';
+        }
+
+        // ========== GÖRÜNTÜLEME ==========
+        function displayMessage(msg) {
+            const container = document.getElementById('messagesContainer');
+            
+            // İlk mesajı temizle
+            if (container.children.length === 1 && container.children[0].classList.contains('text-center')) {
+                container.innerHTML = '';
+            }
+            
+            const div = document.createElement('div');
+            div.className = 'message-enter';
+            
+            if (msg.type === 'system') {
+                div.innerHTML = `
+                    <div class="flex justify-center my-4">
+                        <span class="bg-gray-200 text-gray-600 px-4 py-2 rounded-full text-sm font-medium">
+                            ${escapeHtml(msg.text)} • ${msg.time}
+                        </span>
+                    </div>
+                `;
+            } else {
+                const isOwn = msg.username === currentUser;
+                const bubbleClass = isOwn ? 'own-message text-white' : 'other-message text-gray-800';
+                
+                let content = '';
+                if (msg.type === 'image') {
+                    content = `<img src="${msg.imageUrl}" onclick="openModal(this.src)" class="max-w-xs max-h-64 rounded-lg cursor-pointer hover:opacity-90 transition-all">`;
+                } else {
+                    content = `<p class="text-sm md:text-base leading-relaxed">${escapeHtml(msg.text)}</p>`;
+                }
+                
+                div.innerHTML = `
+                    <div class="flex ${isOwn ? 'justify-end' : 'justify-start'} mb-4">
+                        <div class="max-w-[80%] md:max-w-[60%] ${bubbleClass} rounded-2xl px-5 py-3 shadow-md">
+                            ${!isOwn ? `<div class="text-xs font-bold text-purple-600 mb-1">${escapeHtml(msg.username)}</div>` : ''}
+                            ${content}
+                            <div class="text-xs ${isOwn ? 'text-white/70' : 'text-gray-500'} mt-1 text-right">${msg.time}</div>
+                        </div>
+                    </div>
+                `;
+            }
+            
+            container.appendChild(div);
+            container.scrollTop = container.scrollHeight;
+        }
+
+        function updateUserList(users) {
+            const list = document.getElementById('userList');
+            const count = document.getElementById('userCount');
+            
+            count.textContent = users.length;
+            list.innerHTML = users.map(u => `
+                <li class="flex items-center space-x-2 p-2 hover:bg-gray-50 rounded-lg ${u === currentUser ? 'bg-purple-50' : ''}">
+                    <div class="w-2 h-2 bg-green-500 rounded-full"></div>
+                    <span class="text-sm font-medium ${u === currentUser ? 'text-purple-600' : 'text-gray-700'}">
+                        ${escapeHtml(u)} ${u === currentUser ? '(Sen)' : ''}
+                    </span>
+                </li>
+            `).join('');
+        }
+
+        function updateTypingStatus(data) {
+            const status = document.getElementById('typingStatus');
+            if (data.isTyping) {
+                status.innerHTML = `<span class="typing-animation">${data.username} yazıyor</span>`;
+            } else {
+                status.textContent = '';
+            }
+        }
+
+        // ========== YARDIMCI ==========
+        function showChat() {
+            document.getElementById('loginScreen').classList.add('hidden');
+            document.getElementById('chatScreen').classList.remove('hidden');
+            document.getElementById('messageInput').focus();
+        }
+
+        function showError(msg) {
+            const el = document.getElementById('errorMsg');
+            el.textContent = msg;
+            el.classList.remove('hidden');
+            setTimeout(() => el.classList.add('hidden'), 5000);
+        }
+
+        function logout() {
+            if (socket) {
+                socket.disconnect();
+            }
+            location.reload();
+        }
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        function toggleUserList() {
+            const sidebar = document.getElementById('userListSidebar');
+            sidebar.classList.toggle('hidden');
+        }
+
+        function openModal(src) {
+            document.getElementById('modalImage').src = src;
+            document.getElementById('imageModal').classList.remove('hidden');
+        }
+
+        function closeModal() {
+            document.getElementById('imageModal').classList.add('hidden');
+        }
+
+        // Typing indicator
+        document.getElementById('messageInput').addEventListener('input', () => {
+            if (!isTyping) {
+                isTyping = true;
+                socket?.emit('typing', true);
+            }
+            clearTimeout(typingTimer);
+            typingTimer = setTimeout(stopTyping, 1000);
+        });
+
+        function stopTyping() {
+            isTyping = false;
+            socket?.emit('typing', false);
+        }
+
+        // Enter tuşu
+        document.getElementById('messageInput').addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') sendMessage();
+        });
+
+        document.getElementById('passwordInput').addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') joinRoom();
+        });
+
+        // Modal kapatma (ESC)
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') closeModal();
+        });
+    </script>
+</body>
+</html>
